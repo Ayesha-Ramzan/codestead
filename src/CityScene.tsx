@@ -483,7 +483,22 @@ export const CityScene = forwardRef<CityControls, Props>(function CityScene(
     const softNotes: { index: number; born: number; element: HTMLDivElement }[] = [];
     const SOFT_LIFE = 2.6; // seconds of build time, so notes keep pace with the animation speed
     function spawnSoft(index: number) {
-      if (!container || index === noteIndex) return;
+      if (!container || index === noteIndex || softNotes.length >= 3) return;
+      // Only add a note where it will not cover another one (or the stage note).
+      const taken = softNotes.map(note => note.index);
+      if (noteIndex >= 0) taken.push(noteIndex);
+      const screen = (target: number) => {
+        const item = buildings[target];
+        softSpot.set(item.x, item.h + .5, item.z).project(camera);
+        return { x: (softSpot.x * .5 + .5) * container.clientWidth, y: (-softSpot.y * .5 + .5) * container.clientHeight };
+      };
+      const spot = screen(index);
+      if (taken.some(other => {
+        const position = screen(other);
+        const wide = other === noteIndex ? 240 : 185;
+        const tall = other === noteIndex ? 190 : 70;
+        return Math.abs(position.x - spot.x) < wide && Math.abs(position.y - spot.y) < tall;
+      })) return;
       const text = describer.current?.(buildings[index].file.path);
       if (!text) return;
       const element = document.createElement('div');
@@ -496,7 +511,6 @@ export const CityScene = forwardRef<CityControls, Props>(function CityScene(
       element.append(title, body);
       container.append(element);
       softNotes.push({ index, born: active?.t ?? 0, element });
-      while (softNotes.length > 5) softNotes.shift()!.element.remove();
     }
     function placeSoftNotes() {
       if (!container || !softNotes.length) return;

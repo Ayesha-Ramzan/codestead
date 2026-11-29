@@ -84,6 +84,7 @@ export function CodeView({ city, entries, load, demo, lang, tr, initial, onShowI
       <label className="code-search"><Search size={15} /><input value={query} onChange={event => setQuery(event.target.value)}
         placeholder={tr(words.find[lang])} aria-label={tr(words.find[lang])} /></label>
       <div className="code-tree-list">
+        {!folders.length && <p className="code-note code-empty" role="status">{lang === 'en' ? tr('No files match your search.') : 'Is naam ki koi file nahi mili.'}</p>}
         {folders.map(([folder, paths]) => <div key={folder} className="code-folder">
           <button type="button" className="code-folder-name" onClick={() => toggle(folder)} aria-expanded={!closed.has(folder) || !!query}>
             {closed.has(folder) && !query ? <ChevronRight size={14} /> : <ChevronDown size={14} />}<Folder size={14} /><span>{folder}</span><em>{paths.length}</em>

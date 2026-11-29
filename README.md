@@ -1,52 +1,87 @@
 # Codestead
 
-See how any GitHub repo is built, step by step. Paste a repository link and Codestead:
+**Paste any GitHub repository and watch it build itself as a 3D city — then read, ask and share it, without cloning.**
 
-- **App preview** runs the repository's web app (or its live site / README) in a sandbox.
-- **Summary** explains the project in **English or Roman Urdu** (switch at the top): what it is, how it works, what is inside the codebase, what it is built with and what it does. It is generated from file names, manifests (`package.json`, `requirements.txt`, …) and the README, not by an AI model.
-- **City build** turns the codebase into a 3D city and builds it in stages: Foundation (config) → Engine room (logic/API) → Interface → Look & feel → Tests → Docs. Each stage raises its buildings one by one, the building under construction glows coral, and a sticky note explains what that building does. Play, pause, step, change speed or skip.
-- **Create poster** (after the build) renders a 1080 × 1350 PNG with the city, the build stages, languages and stack, ready to download and share.
+![A repository being built as a city, with a sticky note explaining each step](docs/demo.gif)
 
-## Run locally
+## What you can do
 
-Use Node.js 22 or later.
+| | |
+|---|---|
+| **App preview** | Runs the repository's web app in a sandbox. Repositories without a web page get a generated preview of their 3D models and images. |
+| **Summary** | A short explanation in your language. With an AI key it reads the code; without one it uses file names, manifests and the README. |
+| **City build** | Buildings rise step by step, **by layers** or from the **real commit history**, with sticky notes, colour themes, a **video export** and a poster. |
+| **Code** | Every file with search. Hover a building to peek, click it for its code, zoom in to see the code on its wall. |
+| **Ask the city** | Ask questions about the repository; file names in the answers jump to their building. |
+| **Share** | `your-site/owner/repo` opens a repository directly, and a README badge links to it. |
+
+![A finished repository city](docs/city.png)
+![The code browser](docs/code.png)
+![A generated preview of a repository's 3D models](docs/generated.png)
+
+## Run it locally
+
+Node.js 22 or later.
 
 ```sh
+git clone https://github.com/Ayesha-Ramzan/codestead.git
+cd codestead
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Paste a GitHub repository URL or enter `owner/repo` and choose **Open app preview**.
+Open the printed URL, paste a repository link or `owner/repo`, and pick a tab.
 
-- **Running app** opens first when the repository has a runnable browser entry. It renders HTML, CSS and JavaScript in an isolated iframe, including links to other HTML pages in the repository. Local ES modules, TypeScript and JSX can use the included React runtime. Browser storage lasts for the current preview session. **Open full preview** opens the running app in a dedicated tab.
-- **Project review** builds an interactive overview from the repository README, HTML headings and file list. Search and read files from the pinned revision inside the review.
-- **Live site** opens a configured project website or GitHub Pages URL when one is discoverable. Use a separate browser tab if the site blocks embedding.
-- **README & files** shows repository setup documentation and links to the source at the same revision.
+## AI (optional, any provider)
 
-Select **Code city** to explore the 3D map. Hover over a building for a quick preview, click or tap it to pin its file details, and press `/` to find a file by path.
+Click the **AI** button and paste a key. The provider is detected from the key — Google Gemini (has a free tier: [get a key](https://aistudio.google.com/apikey)), OpenAI, Anthropic, Groq, OpenRouter, Mistral, xAI, DeepSeek or Together — and a model is chosen from your account's live model list. When running locally you can also point it at any OpenAI-compatible URL.
 
-- **Repo tour** goes through a README or docs file, a likely entry point or source file, and a test when one is available. Each stop moves the camera to the corresponding building.
-- **Timeline** scrubs the sampled commits and highlights their changed buildings in amber. Select a changed file to focus on it.
-- **File types** highlights Source, Tests, or Docs while keeping the rest of the city visible.
-- **Dependency view** traces outgoing relative JavaScript and TypeScript imports to files already in the map.
-- **Copy link** saves the map revision, selected file, and camera. A localhost link can reopen on the same running local site. **Download PNG** saves a shareable image.
+A key typed in the app stays in your browser and is sent only to your Codestead server, which calls the provider. To configure the server instead, copy `.env.example` to `.env.local`. Using AI sends README text and source files of the open repository to the provider you chose.
+
+## Languages
+
+English and Roman Urdu are written by hand. Other languages are translated on your device by Chrome's built-in translator, where available. AI features answer in the selected language.
+
+## Private repositories
+
+Locally, sign in with `gh auth login --hostname github.com` or set `GITHUB_TOKEN`. Public deployments never show private repositories.
+
+## Deploy
 
 ```sh
+npm ci
 npm run build
-npm run preview
+PUBLIC_HOSTS=your-domain.example npm start
 ```
 
-Both local commands provide the GitHub API route through the Vite server. Public repository loading requires this route. When the GitHub API quota is reached, the server can read the file list from a public source archive up to 12 MiB. The preview fetches at most 48 files and 3 MiB per page. Larger projects and apps that require package installation, backend services or external requests can still use a published site and README when available.
+Or use the included `Dockerfile` on any Node or container host (Render, Railway, Fly.io, a VPS). The server needs a long-running Node process; static-only hosting is not enough.
 
-For a repository you already run locally, set `REPO_PREVIEW_LOCAL_APPS` in `.env.local` to a JSON object keyed by `owner/repo`. Each entry has a trusted loopback `url`, an absolute Git `checkout` path, the full Git `revision` the running app uses, and its `branch` name. Repo Preview uses that checkout to read the pinned file tree and displays the registered local service. The service runs separately and retains its normal backend and access controls.
+| Variable | Purpose |
+|---|---|
+| `PUBLIC_HOSTS` | Domains allowed to use the API (comma separated). Render and Railway domains are added automatically. |
+| `GITHUB_TOKEN` | Recommended: raises GitHub's limit from 60 to 5,000 requests an hour. Use a token **without** access to private repositories. |
+| `AI_API_KEY`, `AI_SHARE_KEY=true` | Optional: let visitors use your AI key. You pay for their usage. Without `AI_SHARE_KEY`, visitors add their own. |
+| `TRUST_PROXY=true` | Set only behind a proxy you trust, so rate limits see the visitor's address. |
+| `PORT` | Defaults to 3000. |
 
-## Data and limits
+The public server never uses the GitHub CLI login, refuses private repositories and custom AI URLs, limits requests per visitor, and answers API calls only for its own site.
 
-- The map uses the default branch at a pinned revision. Height represents file size in bytes on a logarithmic scale.
-- The viewport shows up to 1,600 eligible files and marks truncated views. Common binaries, lockfiles, generated folders and symlinks are excluded.
-- Recent activity is measured across up to 30 commits. Partial scans are labeled. The heatmap measures change frequency.
-- Dependency view supports source files up to 256 KB and resolves relative paths with common JavaScript and TypeScript extensions and index filenames. It covers static imports, re-exports, and literal dynamic imports and require calls.
-- Public repositories work without signing in. For private repositories, sign in on this computer with `gh auth login --hostname github.com` or set a server-side `GITHUB_TOKEN` or `GH_TOKEN` with read access to the repository contents. The server reuses the active GitHub CLI credential, keeps credentials out of the browser, and restricts its API to same-origin loopback requests.
-- Private files are read from authenticated GitHub blob endpoints at the selected revision. Repo Preview shows a running app when it can load that revision's web frontend. Repositories that need a custom build, external backend or credentials can still be explored through Project Review and the source browser.
+## Develop
 
-MIT licensed.
+```sh
+npm test        # unit tests, including the access and URL security checks
+npm run build   # type check, app build, server build
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Limits
+
+- The city shows up to 1,600 files; binaries, lockfiles and generated folders are excluded.
+- Real history samples up to 16 commits (8 without a GitHub token), so a file's date is the first sample that contains it. Renamed files appear when their current name does.
+- Source previews fetch at most 48 files and 3 MiB per page. Apps that need installation, a backend or credentials cannot run here.
+- Video is saved as MP4 or WebM, depending on the browser. Keep the tab visible while recording.
+
+## License
+
+[MIT](LICENSE)

@@ -11,13 +11,14 @@ import { historyStages } from './history';
 import { videoType } from './recorder';
 import { aiLanguage, useAi } from './ai';
 import { AiSettingsDialog, AskPanel } from './AiUi';
+import { BadgeDialog } from './BadgeDialog';
 import { CodeView, InsidePanel } from './CodeViewer';
 import { brand, buildStages, describeFile, leadFile } from './analyze';
 import { BuildBar, PosterModal, schemes, type BuildState } from './BuildUi';
 import { SummaryView } from './SummaryView';
 import { CommitTimeline, FileFilters, ImportsPanel, RepoTour } from './ExplorerPanels';
 import { previewExample, RepositoryPreview } from './RepositoryPreview';
-import { fileKind, isDependencySource, makeTour, readSharedView, shareUrl, type FileFilter } from './explorer';
+import { fileKind, isDependencySource, makeTour, readSharedView, repoFromPath, shareUrl, type FileFilter } from './explorer';
 import { demo, demoActivity, demoImports, palette } from './layout';
 import { COMMIT_WINDOW, districtOf, fileSize, githubFileUrl, repoFromInput, type Activity, type CameraView, type CityData, type Dependencies, type History } from './model';
 import './style.css';
@@ -40,7 +41,7 @@ async function requestRepo<T>(repo: string, signal: AbortSignal, query: Record<s
   const parameters = new URLSearchParams({ repo, ...query });
   const response = await fetch('/api/repo?' + parameters, { signal });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new RepoRequestError(response.status, result?.error || 'Could not load the repository. Retry from the local preview.');
+  if (!response.ok || !result) throw new RepoRequestError(response.status, result?.error || 'Could not load the repository. Try again.');
   return result as T;
 }
 
@@ -49,6 +50,7 @@ function App() {
     const params = new URLSearchParams(window.location.search);
     if (params.get('view') === 'summary') return 'summary';
     if (params.get('view') === 'code') return 'code';
+    if (!params.has('view') && !params.has('repo') && repoFromPath(window.location.pathname)) return 'city';
     return params.get('view') === 'city' || params.has('camera') || params.has('file') ? 'city' : 'preview';
   });
   const [langCode, setLangCode] = useState(() => {
@@ -99,6 +101,7 @@ function App() {
   const sources = useSources(city, requestRepo);
   const ai = useAi();
   const [aiOpen, setAiOpen] = useState(false);
+  const [badgeOpen, setBadgeOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   const [aiSummaryText, setAiSummaryText] = useState('');
   const [aiNotes, setAiNotes] = useState<{ key: string; notes: Record<string, string> }>({ key: '', notes: {} });
@@ -424,6 +427,7 @@ function App() {
   function clearSharedLocation() {
     const url = new URL(window.location.href);
     for (const key of ['repo', 'rev', 'file', 'camera', 'view']) url.searchParams.delete(key);
+    url.pathname = '/';
     if (url.href !== window.location.href) window.history.replaceState(null, '', url);
   }
 
@@ -531,6 +535,7 @@ function App() {
           <button type="button" className="link-button" onClick={() => void load(view === 'city' ? example : previewExample)} disabled={busy}>
             {view === 'city' ? 'Try a public repo' : 'Try the demo app'}
           </button>
+          {city.url && !city.isPrivate && <button type="button" className="link-button" onClick={() => setBadgeOpen(true)}>{tr('Get README badge')}</button>}
           {city !== demo && <button type="button" className="link-button" onClick={showDemo}>{view !== 'city' ? 'Clear repo' : 'Back to demo'}</button>}
         </div>
       </div>
@@ -652,12 +657,12 @@ function App() {
         </div>
 
         <div className="map-guide"><span className="guide-marker" /> Hover for file details · Click to pin</div>
-        <BuildBar stages={stages} state={build} lang={lang} tr={tr} scheme={scheme} onScheme={chooseScheme} onToggle={toggleBuild} onSeek={seekBuild}
+        {explorer !== 'timeline' && <BuildBar stages={stages} state={build} lang={lang} tr={tr} scheme={scheme} onScheme={chooseScheme} onToggle={toggleBuild} onSeek={seekBuild}
           mode={buildMode} onMode={city.sha ? setBuildMode : undefined}
           recording={recording} onVideo={plan && videoType() ? toggleVideo : undefined}
           modeStatus={buildMode !== 'history' ? '' : currentHistory?.error ?? (usingHistory ? '' : 'Reading the commit history…')}
           onSkip={() => controls.current?.buildFinish()} onReplay={() => setReplay(value => value + 1)} onSpeed={cycleSpeed}
-          onPoster={() => setPosterOpen(true)} />
+          onPoster={() => setPosterOpen(true)} />}
         {posterOpen && <PosterModal city={city} stages={stages} lang={lang} translate={translateNow} capture={capture} onClose={() => setPosterOpen(false)} />}
         <div className="map-status" role="status">
           {notice ? <span>{notice}</span> : scanning ? <><LoaderCircle className="spin" size={15} /> Scanning recent commits…</> :
@@ -674,6 +679,7 @@ function App() {
         focus={view === 'code' ? codePath : selection} read={sources.read} onClose={() => setAskOpen(false)} onSettings={() => setAiOpen(true)}
         onOpenFile={path => { if (view === 'code') setCodePath(path); else jump(path); }} />}
       {aiOpen && <AiSettingsDialog ai={ai} tr={tr} onClose={() => setAiOpen(false)} />}
+      {badgeOpen && city.url && <BadgeDialog repo={city.fullName} tr={tr} onClose={() => setBadgeOpen(false)} />}
     </div>
   );
 }

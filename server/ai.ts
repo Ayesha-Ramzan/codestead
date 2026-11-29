@@ -312,8 +312,9 @@ function viewerSettings(request: IncomingMessage): AiSettings | null {
   };
 }
 
-export function aiApi(env: Record<string, string | undefined>, allowed: (request: IncomingMessage) => boolean) {
-  const fromServer = serverSettings(env);
+export function aiApi(env: Record<string, string | undefined>, allowed: (request: IncomingMessage) => boolean, publicMode = false) {
+  // On a public deployment the operator's key is shared with visitors only on request.
+  const fromServer = !publicMode || env.AI_SHARE_KEY === 'true' ? serverSettings(env) : null;
   const results = new Map<string, Promise<unknown>>();
   return async (request: IncomingMessage, response: ServerResponse) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -328,7 +329,10 @@ export function aiApi(env: Record<string, string | undefined>, allowed: (request
       }
       if (request.method !== 'POST') throw new AiError(405, 'Use POST.');
       const body = await readBody(request);
-      const settings = viewerSettings(request) ?? fromServer;
+      const viewer = viewerSettings(request);
+      // A custom URL makes the server call an address the visitor chooses.
+      if (publicMode && viewer && (viewer.provider === 'custom' || viewer.baseUrl)) throw new AiError(400, 'Custom AI URLs work only when you run Codestead on your own computer.');
+      const settings = viewer ?? fromServer;
       if (!settings) throw new AiError(412, 'Add an AI key in AI settings to use this feature.');
       if (path === '/connect') {
         const result = await connect(settings);

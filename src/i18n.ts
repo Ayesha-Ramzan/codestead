@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Lang } from './analyze';
+import { romanUrdu } from './romanUrdu';
 
 // English and Roman Urdu are written by hand. Every other language is translated from
 // English on the viewer's device with Chrome's built-in Translator API, so no repository
@@ -126,7 +127,7 @@ export function useTranslator(code: string) {
   }, []);
 
   const tr = useCallback<Translate>(text => {
-    if (builtIn || !text) return text;
+    if (builtIn || !text) return code === 'roman-ur' ? romanUrdu[text] ?? text : text;
     const key = code + '\u0000' + text;
     const hit = cache.current.get(key);
     if (hit !== undefined) return hit;

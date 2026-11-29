@@ -413,3 +413,42 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline-color: var(
 .video-button.is-recording svg { color: #fff; }
 .workspace:not(.is-building) .build-bar { width: min(600px, calc(100% - 32px)); }
 @media (max-width: 760px) { .video-button { font-size: 0; gap: 0; width: 38px; padding: 0; } }
+
+.copy-row { display: flex; gap: 6px; }
+.copy-row input { flex: 1; min-width: 0; font: .76rem var(--mono) !important; }
+
+/* Readable small text (WCAG AA) and visible focus */
+.eyebrow, .sticky-note small { color: #be123c; }
+.summary-note, .code-folder-name em, .ask-meta { color: #63636b; }
+.code-empty { padding: 8px 6px; }
+.lang-picker:focus-within { box-shadow: 0 0 0 3px #18181b33; }
+
+/* Build bar must not cover the other map panels on smaller screens */
+@media (max-width: 1100px) and (min-width: 721px) {
+  .map-guide { display: none; }
+  .workspace:not(.is-building) .map-status { top: 14px; bottom: auto; max-width: 45%; }
+}
+@media (max-width: 720px) {
+  .workspace .build-bar, .workspace:not(.is-building) .build-bar { position: relative; inset: auto; transform: none; grid-row: 1; grid-column: 1; align-self: end; justify-self: stretch; width: auto; margin-bottom: 8px; }
+}
+
+/* Floating controls keep clear of each other */
+.workspace { min-height: max(460px, calc(100dvh - 147px)); }
+.workspace .map-status, .workspace:not(.is-building) .map-status { top: 14px; bottom: auto; right: auto; left: 50%; transform: translateX(-50%); max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace ~ .ask-fab { right: 88px; bottom: 22px; }
+@media (max-width: 1100px) {
+  .workspace ~ .ask-fab { right: 16px; bottom: 16px; width: 48px; height: 48px; padding: 0; justify-content: center; font-size: 0; gap: 0; }
+  .workspace .build-bar, .workspace:not(.is-building) .build-bar { width: min(600px, calc(100% - 170px)); left: 16px; transform: none; }
+}
+@media (max-width: 1100px) and (min-width: 721px) {
+  .workspace:not(.is-building) .map-sidebar { max-height: calc(100% - 150px); }
+  .workspace .map-status, .workspace:not(.is-building) .map-status { left: auto; right: 14px; transform: none; }
+}
+@media (max-width: 720px) {
+  .workspace .map-status, .workspace:not(.is-building) .map-status { position: relative; inset: auto; transform: none; max-width: 100%; white-space: normal; }
+  .workspace .build-bar, .workspace:not(.is-building) .build-bar { width: auto; left: auto; }
+  .code-view { padding-bottom: 80px; }
+}
+@media (max-width: 1100px) and (min-width: 721px) {
+  .workspace ~ .ask-fab { right: 78px; }
+}

@@ -113,27 +113,28 @@ function repositorySnapshot(repo: GithubRepo, sha: string, rawFiles: Map<string,
   };
 }
 
-export function githubApi(configuredToken?: string, localApps: ReadonlyMap<string, LocalPreview> = new Map(), publicHosts = '') {
+export function githubApi(configuredToken?: string, localApps: ReadonlyMap<string, LocalPreview> = new Map(), publicHosts = '', publicMode = false) {
   const allowed = accessCheck(publicHosts);
-  const getCredential = githubCredential(configuredToken);
+  // A public deployment must never borrow the operator's GitHub CLI login.
+  const getCredential = publicMode ? async () => configuredToken?.trim() || undefined : githubCredential(configuredToken);
   let activeToken: string | undefined;
-  let handler = githubSession(undefined, localApps);
+  let handler = githubSession(undefined, localApps, publicMode);
   return async (request: IncomingMessage, response: ServerResponse) => {
     if (!allowed(request)) {
       response.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify({ error: 'Open Repo Preview through its local address.' }));
+      response.end(JSON.stringify({ error: 'Open Codestead through its own address.' }));
       return;
     }
     const token = await getCredential();
     if (token !== activeToken) {
       activeToken = token;
-      handler = githubSession(token, localApps);
+      handler = githubSession(token, localApps, publicMode);
     }
     return handler(request, response);
   };
 }
 
-function githubSession(token: string | undefined, localApps: ReadonlyMap<string, LocalPreview>) {
+function githubSession(token: string | undefined, localApps: ReadonlyMap<string, LocalPreview>, publicMode: boolean) {
   const cache = new Map<string, { created: number; value: Promise<ApiResult> }>();
 
   async function githubResponse(
@@ -148,7 +149,7 @@ function githubSession(token: string | undefined, localApps: ReadonlyMap<string,
         response = await fetch(url, {
           headers: {
             Accept: options.accept ?? 'application/vnd.github+json',
-            'User-Agent': 'Codebase-City',
+            'User-Agent': 'Codestead',
             'X-GitHub-Api-Version': '2022-11-28',
             ...(authenticated ? { Authorization: 'Bearer ' + token } : {})
           },
@@ -206,6 +207,8 @@ function githubSession(token: string | undefined, localApps: ReadonlyMap<string,
         return get<GithubRepo>(base, true);
       });
       repo = metadata;
+      // Even if the server token can read it, visitors must not.
+      if (publicMode && repo.private !== false) throw new ApiError(404, 'GitHub could not find a public repository with this name.');
       const canonicalBase = '/repos/' + repo.full_name;
       const head = await get<{ sha: string; commit: { tree: { sha: string } } }>(
         canonicalBase + '/commits/' + encodeURIComponent(revision ?? repo.default_branch), anonymous

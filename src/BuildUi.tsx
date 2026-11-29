@@ -44,8 +44,17 @@ export const schemes: (CityScheme & { id: string; name: string })[] = [
 
 function ColourMenu({ scheme, lang, tr, onScheme }: { scheme: CityScheme; lang: Lang; tr: Translate; onScheme(next: CityScheme): void }) {
   const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    const outside = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) setOpen(false); };
+    window.addEventListener('keydown', key);
+    window.addEventListener('pointerdown', outside);
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('pointerdown', outside); };
+  }, [open]);
   const custom = scheme.districts?.length === 1 ? scheme.districts[0] : '#71717a';
-  return <div className="colour-menu">
+  return <div className="colour-menu" ref={menu}>
     <button type="button" className="icon-button" onClick={() => setOpen(!open)} aria-expanded={open}
       aria-label={tr(text.colours[lang])} title={tr(text.colours[lang])}><Palette size={17} /></button>
     {open && <div className="colour-popover" role="dialog" aria-label={tr(text.colours[lang])}>

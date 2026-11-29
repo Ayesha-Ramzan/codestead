@@ -1,4 +1,4 @@
-import type { CameraView, CityData, CityFile, Position } from './model';
+import { repoFromInput, type CameraView, type CityData, type CityFile, type Position } from './model';
 
 export const categories = [
   { id: 'all', label: 'All' },
@@ -93,8 +93,20 @@ function readPosition(value: unknown): value is Position {
     value.every(number => Number.isFinite(number) && Math.abs(number) <= 10_000);
 }
 
+const reserved = new Set(['api', 'assets', 'src', 'node_modules', 'public', '@vite', '@id', '@fs', '@react-refresh']);
+
+/** `/owner/repo` (also with a github.com/ prefix or extra GitHub path) opens that repository. */
+export function repoFromPath(pathname: string) {
+  let parts = pathname.split('/').filter(Boolean);
+  if (parts[0] === 'https:' || parts[0] === 'http:') parts = parts.slice(1);
+  if (parts[0]?.toLowerCase() === 'github.com') parts = parts.slice(1);
+  if (parts.length < 2 || reserved.has(parts[0]) || parts[0].includes('.')) return null;
+  const repo = repoFromInput(parts[0] + '/' + parts[1]);
+  return repo ? repo.owner + '/' + repo.repo : null;
+}
+
 export function readSharedView(url: URL): SharedView {
-  const repo = url.searchParams.get('repo');
+  const repo = url.searchParams.get('repo') ?? repoFromPath(url.pathname);
   const revision = url.searchParams.get('rev');
   let camera: CameraView | null = null;
   try {
@@ -116,6 +128,7 @@ export function readSharedView(url: URL): SharedView {
 
 export function shareUrl(base: string, city: CityData, path: string | null, camera: CameraView | null) {
   const url = new URL(base);
+  url.pathname = '/';
   for (const field of ['repo', 'rev', 'file', 'camera']) url.searchParams.delete(field);
   if (city.sha) {
     url.searchParams.set('repo', city.fullName);
