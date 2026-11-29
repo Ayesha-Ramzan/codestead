@@ -7,6 +7,7 @@ import { publicArchive } from './publicArchive';
 import { localTree, type LocalPreview } from './localPreview';
 import { githubCredential } from './githubAuth';
 import { accessCheck } from './access';
+import { canFrame } from './frame';
 
 interface GithubRepo {
   name: string;
@@ -463,6 +464,11 @@ function githubSession(token: string | undefined, localApps: ReadonlyMap<string,
         if (!city.files.some(file => file.path === sourceFile)) throw new ApiError(404, 'Choose a file from this repository.');
         const data = await cached(key + '/source/' + city.sha + '/' + sourceFile, () => repositoryReadme(city.fullName, city.sha, sourceFile, readFile));
         response.end(JSON.stringify(data));
+        return;
+      }
+      if (url.searchParams.has('frame')) {
+        const website = city.preview?.website?.url;
+        response.end(JSON.stringify({ frameable: website ? await canFrame(website) : false }));
         return;
       }
       if (url.searchParams.has('history')) {

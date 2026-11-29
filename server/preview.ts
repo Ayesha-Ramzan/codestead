@@ -11,9 +11,9 @@ export class PreviewError extends Error {
   }
 }
 
-const MAX_ASSET_BYTES = 900_000;
-const MAX_PREVIEW_BYTES = 3 * 1024 * 1024;
-const MAX_ASSETS = 48;
+const MAX_ASSET_BYTES = 5 * 1024 * 1024;
+const MAX_PREVIEW_BYTES = 12 * 1024 * 1024;
+const MAX_ASSETS = 220;
 const MAX_README_BYTES = 60 * 1024;
 const htmlAliases = ['index.html', 'index.htm'];
 const entryFolders = ['', 'dist', 'out', 'build', 'public', 'web', 'frontend', 'client', 'static', 'site', 'docs', 'www', 'demo', 'examples'];
@@ -31,11 +31,14 @@ const loaders: Record<string, Loader> = {
   '.tsx': 'tsx', '.css': 'css', '.json': 'json', '.txt': 'text'
 };
 
+// HTML inside these folders is test data or a server-side template, not the app.
+const notAnApp = /(?:^|\/)(?:tests?|__tests__|specs?|fixtures?|coverage|templates|node_modules|vendor)\//i;
+
 export function entryPages(paths: Set<string>) {
   const primary = entryFolders.flatMap(folder => htmlAliases.map(name => folder ? folder + '/' + name : name))
     .filter(path => paths.has(path));
   const extra = Array.from(paths).filter(path => /\.html?$/i.test(path) &&
-    path.split('/').length <= 5 && !primary.includes(path))
+    path.split('/').length <= 5 && !primary.includes(path) && !notAnApp.test(path))
     .sort((a, b) => Number(!htmlAliases.includes(posix.basename(a))) - Number(!htmlAliases.includes(posix.basename(b))) ||
       a.split('/').length - b.split('/').length || a.localeCompare(b));
   return [...primary, ...extra].slice(0, 8);
@@ -221,6 +224,13 @@ async function removeLooseAssetCopies(
     html.slice(0, edit.start) + html.slice(edit.end), source);
 }
 
+export function isBuildTemplate(source: string, elements: Element[]) {
+  if (source.includes('<%')) return true;
+  const mount = elements.find(element => ['root', 'app', '__next', 'svelte'].includes(attr(element, 'id') ?? ''));
+  const body = elements.find(element => element.tagName === 'body');
+  return Boolean(mount && body && !visibleText(mount).trim() && !visibleText(body).trim());
+}
+
 export async function renderRepositoryPage(
   repo: string, sha: string, page: string, files: Map<string, number>, readFile = publicFileReader(repo, sha)
 ): Promise<RenderedPreview> {
@@ -285,7 +295,13 @@ export async function renderRepositoryPage(
         const ext = posix.extname(args.path).toLowerCase();
         const loader = loaders[ext] ?? (types[ext] ? 'dataurl' : null);
         if (!loader) return { errors: [{ text: 'Preview does not support ' + args.path + '.' }] };
-        return { contents: await read(args.path), loader };
+        try {
+          return { contents: await read(args.path), loader };
+        } catch (problem) {
+          // A missing image or font must not stop the page; code and styles still must load.
+          if (loader === 'dataurl') return { contents: new Uint8Array(), loader };
+          throw problem;
+        }
       });
     } };
     try {
@@ -314,7 +330,8 @@ export async function renderRepositoryPage(
     const path = localPath(value, importer, files);
     const type = path && types[posix.extname(path).toLowerCase()];
     if (!path || !type) return null;
-    const contents = await read(path);
+    const contents = await read(path).catch(() => null);
+    if (!contents) return null;
     return 'data:' + type + ';base64,' + contents.toString('base64');
   }
 
@@ -515,6 +532,11 @@ export async function renderRepositoryPage(
       bundled = true;
       executable = true;
     }
+  }
+  // A framework template (an empty mount point, or build placeholders) renders a blank
+  // page until its own build tool has run. Say so, so the published site can be shown.
+  if (!executable && files.has('package.json') && isBuildTemplate(source, elements)) {
+    throw new PreviewError(422, 'This app needs its own build step before it can run.');
   }
   if (internalNavigation) {
     const hook = adapter.createElement('script', head.namespaceURI, []);

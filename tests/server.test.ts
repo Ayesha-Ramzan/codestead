@@ -4,6 +4,8 @@ import type { IncomingMessage } from 'node:http';
 import { accessCheck } from '../server/access';
 import { candidates, connect, parseJson } from '../server/ai';
 import { rateLimit } from '../server/rateLimit';
+import { headersAllowFraming, isPrivateAddress } from '../server/frame';
+import { entryPages, renderRepositoryPage } from '../server/preview';
 
 const request = (headers: Record<string, string>, address = '1.2.3.4') => ({ headers, socket: { remoteAddress: address } }) as unknown as IncomingMessage;
 
@@ -46,4 +48,25 @@ test('rate limit counts per address and resets after the window', () => {
   const direct = rateLimit(1, 1000);
   direct(request({ 'x-forwarded-for': '9.9.9.9' }), 0);
   assert.equal(direct(request({ 'x-forwarded-for': '8.8.8.8' }), 1), false);
+});
+
+test('large static pages render, and unfinished framework templates are reported', async () => {
+  const render = (sources: Record<string, string>) => renderRepositoryPage('a/b', 'f'.repeat(40), 'index.html',
+    new Map(Object.entries(sources).map(([path, text]) => [path, text.length])),
+    async path => new Blob([sources[path]]).stream().getReader());
+  const icons = Object.fromEntries(Array.from({ length: 300 }, (_, index) => ['img/' + index + '.svg', '<svg/>']));
+  const css = Object.keys(icons).map((path, index) => '.i' + index + '{background:url(' + path + ')}').join('\n');
+  const page = await render({ ...icons, 'main.css': css, 'index.html': '<link rel="stylesheet" href="main.css"><p>Hello</p>' });
+  assert.match(page.html, /Hello/);
+  await assert.rejects(render({ 'package.json': '{}', 'index.html': '<body><div id="app"></div></body>' }), /build step/);
+  assert.deepEqual(entryPages(new Set(['tests/static/index.html', 'app/templates/index.html', 'demo/index.html'])), ['demo/index.html']);
+});
+
+test('framing rules and private addresses are recognised', () => {
+  assert.equal(headersAllowFraming(new Headers()), true);
+  assert.equal(headersAllowFraming(new Headers({ 'x-frame-options': 'DENY' })), false);
+  assert.equal(headersAllowFraming(new Headers({ 'content-security-policy': "default-src *; frame-ancestors 'self' https://a.example" })), false);
+  assert.equal(headersAllowFraming(new Headers({ 'content-security-policy': 'frame-ancestors *', 'x-frame-options': 'DENY' })), true);
+  for (const address of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '::1', 'fd00::1', '::ffff:192.168.0.1']) assert.equal(isPrivateAddress(address), true, address);
+  assert.equal(isPrivateAddress('185.199.108.153'), false);
 });

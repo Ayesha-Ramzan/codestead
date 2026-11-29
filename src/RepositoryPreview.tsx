@@ -18,6 +18,13 @@ interface Props {
   full?: 'review' | 'source';
 }
 
+// A published site on another origin may use its own storage and scripts. A site on
+// this app's own origin never gets that, or it could step out of the sandbox.
+function liveSandbox(url: string) {
+  const other = new URL(url).origin !== window.location.origin;
+  return 'allow-scripts allow-forms allow-popups' + (other ? ' allow-same-origin' : '');
+}
+
 export function RepositoryPreview({ city, busy, loadExample, openCity, request, full }: Props) {
   const info = city.preview;
   const canPreview = Boolean(info?.pages.length);
@@ -26,7 +33,9 @@ export function RepositoryPreview({ city, busy, loadExample, openCity, request, 
   const firstPage = info?.pages[0];
   const canGenerate = Boolean(city.sha && (info?.assets?.models.length || info?.assets?.images.length));
   const [mode, setMode] = useState<Mode>(full === 'review' ? 'review' : localApp ? 'local' : canPreview ? 'source'
-    : canGenerate ? 'generated' : website ? 'live' : 'unavailable');
+    : website ? 'live' : canGenerate ? 'generated' : 'unavailable');
+  const [fellBack, setFellBack] = useState('');
+  const [frameable, setFrameable] = useState<boolean | null>(null);
   const [page, setPage] = useState(() => {
     const requested = full === 'source' ? new URLSearchParams(window.location.search).get('page') : null;
     return requested && /\.html?$/i.test(requested) ? requested : firstPage ?? '';
@@ -35,7 +44,6 @@ export function RepositoryPreview({ city, busy, loadExample, openCity, request, 
   const [retry, setRetry] = useState(0);
   const [readme, setReadme] = useState<Result<RepositoryReadme> | null>(null);
   const [outline, setOutline] = useState<PageOutline>();
-  const [embedded, setEmbedded] = useState(!canPreview && Boolean(website));
   const [runtimeError, setRuntimeError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
   const automatic = useRef(!full);
@@ -57,6 +65,15 @@ export function RepositoryPreview({ city, busy, loadExample, openCity, request, 
   }
 
   useEffect(() => {
+    if (mode !== 'live' || !website || !city.sha || frameable !== null) return;
+    const controller = new AbortController();
+    void request<{ frameable: boolean }>(city.fullName, controller.signal, { rev: city.sha, frame: '1' })
+      .then(data => { if (!controller.signal.aborted) setFrameable(data.frameable); })
+      .catch(() => { if (!controller.signal.aborted) setFrameable(true); });
+    return () => controller.abort();
+  }, [mode, website, city, request, frameable]);
+
+  useEffect(() => {
     if (mode !== 'source' || !canPreview || !page || !city.sha) return;
     const controller = new AbortController();
     attempted.current.add(page);
@@ -66,10 +83,16 @@ export function RepositoryPreview({ city, busy, loadExample, openCity, request, 
         if (controller.signal.aborted) return;
         const eligible = problem instanceof Error && 'status' in problem && [404, 422].includes(Number(problem.status));
         if (eligible && tryAnotherPage()) return;
+        // The source could not be run here, but the project publishes a site: show that.
+        if (website && !full && retry === 0) {
+          setFellBack(problem instanceof Error ? problem.message : 'The source preview could not run.');
+          setMode('live');
+          return;
+        }
         setDoc({ key: page, error: problem instanceof Error ? problem.message : 'Preview unavailable.' });
       });
     return () => controller.abort();
-  }, [mode, canPreview, page, city, request, retry]);
+  }, [mode, canPreview, page, city, request, retry, website, full]);
 
   useEffect(() => {
     if ((mode !== 'review' && mode !== 'readme' && mode !== 'unavailable') || !info?.readme || !city.sha) return;
@@ -99,7 +122,10 @@ export function RepositoryPreview({ city, busy, loadExample, openCity, request, 
         setRuntimeError(event.data.message.slice(0, 280));
       }
       if (event.data?.kind === 'repo-preview-empty' && !tryAnotherPage()) {
-        setRuntimeError('This page did not display an interface. It may need a separate build or runtime.');
+        if (website && !full) {
+          setFellBack('the page stayed blank');
+          setMode('live');
+        } else setRuntimeError('This page did not display an interface. It may need a separate build or runtime.');
       }
       if (event.data?.kind === 'repo-preview-page' && typeof path === 'string' && path.length <= 1000 && /\.html?$/i.test(path)) {
         choosePage(path);
@@ -153,10 +179,10 @@ export function RepositoryPreview({ city, busy, loadExample, openCity, request, 
     <section className="preview-frame" aria-label="Repository preview">
       <div className="preview-toolbar">
         <nav className="preview-options" aria-label="Preview options">
-          {canGenerate && <button type="button" aria-pressed={mode === 'generated'} onClick={() => setMode('generated')}><Boxes size={16} /> Generated preview</button>}
           {(localApp || canPreview || (!website && !canGenerate)) && <button type="button" aria-pressed={mode === 'local' || mode === 'source' || mode === 'unavailable'}
             onClick={() => setMode(localApp ? 'local' : canPreview ? 'source' : 'unavailable')}><AppWindow size={16} /> Running app</button>}
           {website && <button type="button" aria-pressed={mode === 'live'} onClick={() => setMode('live')}><Globe2 size={16} /> Live site</button>}
+          {canGenerate && <button type="button" aria-pressed={mode === 'generated'} onClick={() => setMode('generated')}><Boxes size={16} /> {canPreview || website ? 'Models & images' : 'Generated preview'}</button>}
           <button type="button" aria-pressed={mode === 'review'} onClick={() => setMode('review')}><LayoutDashboard size={16} /> Project review</button>
           <button type="button" aria-pressed={mode === 'readme'} onClick={() => setMode('readme')}><BookOpen size={16} /> README &amp; files</button>
         </nav>
@@ -223,17 +249,28 @@ export function RepositoryPreview({ city, busy, loadExample, openCity, request, 
           </div>
         </div> : <div className="preview-message" role="status"><LoaderCircle className="spin" size={23} /><p>Preparing the page from GitHub files…</p></div>)}
 
-      {mode === 'live' && website && (embedded ?
-        <iframe src={website.url} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" title="Published project site" /> :
-        <div className="preview-message">
-          <Globe2 size={29} />
-          <h3>{website.label}</h3>
-          <p>{new URL(website.url).hostname}</p>
-          <div className="welcome-actions">
-            <a className="button load-button" href={website.url} target="_blank" rel="noreferrer">Open in new tab <ExternalLink size={15} /></a>
-            <button type="button" className="button" onClick={() => setEmbedded(true)}>Embed preview</button>
-          </div>
-        </div>)}
+      {mode === 'live' && website && frameable === null && <div className="preview-message" role="status"><LoaderCircle className="spin" size={23} /><p>Opening the published site…</p></div>}
+
+      {mode === 'live' && website && frameable === false && <div className="preview-message">
+        <Globe2 size={29} />
+        <h3>This site opens in its own tab</h3>
+        <p>{new URL(website.url).hostname} does not allow other pages to show it inside a frame.{fellBack ? ' The source could not be run here either (' + fellBack + ').' : ''}</p>
+        <div className="welcome-actions">
+          <a className="button load-button" href={website.url} target="_blank" rel="noreferrer">Open live site <ExternalLink size={15} /></a>
+          {canPreview && !fellBack && <button type="button" className="button" onClick={() => setMode('source')}>Run from source</button>}
+          <button type="button" className="button" onClick={() => setMode('review')}>View project review</button>
+        </div>
+      </div>}
+
+      {mode === 'live' && website && frameable && <>
+        <div className="live-note" role="status">
+          <Globe2 size={16} />
+          <p>{fellBack ? 'The source could not be run here (' + fellBack + '), so this is the project’s published site.' : 'Published site: ' + new URL(website.url).hostname}
+            {' '}If the frame stays blank, the site does not allow embedding.</p>
+          <a href={website.url} target="_blank" rel="noreferrer">Open in new tab <ExternalLink size={13} /></a>
+        </div>
+        <iframe src={website.url} sandbox={liveSandbox(website.url)} referrerPolicy="no-referrer" title="Published project site" />
+      </>}
 
       {mode === 'readme' && <div className="readme-layout">
         <article className="readme">
