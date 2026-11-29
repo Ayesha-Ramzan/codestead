@@ -5,35 +5,40 @@ import type { RepoReader } from './ProjectReview';
 export interface SourceEntry { text?: string; partial?: boolean; error?: string }
 
 // Reads repository files once per revision and shares them between the hover peek,
-// the building facade, the file panel and the Code tab.
+// the building facade, the file panel, the Code tab and the AI features.
 export function useSources(city: CityData, request: RepoReader) {
   const revision = city.fullName + '@' + city.sha;
   const [state, setState] = useState<{ revision: string; entries: Record<string, SourceEntry> }>({ revision, entries: {} });
-  const inflight = useRef(new Set<string>());
+  const promises = useRef(new Map<string, Promise<SourceEntry>>());
   const current = useRef(revision);
   current.current = revision;
 
   useEffect(() => {
-    inflight.current.clear();
+    promises.current.clear();
     setState({ revision, entries: {} });
   }, [revision]);
 
-  const load = useCallback((path: string) => {
-    if (!city.sha || !path || inflight.current.has(path)) return;
-    if (!city.files.some(file => file.path === path)) return;
-    inflight.current.add(path);
+  const read = useCallback((path: string): Promise<SourceEntry> => {
+    if (!city.sha || !path || !city.files.some(file => file.path === path)) return Promise.resolve({ error: 'Unavailable.' });
+    const existing = promises.current.get(path);
+    if (existing) return existing;
     const owner = revision;
-    void request<RepositoryReadme>(city.fullName, AbortSignal.timeout(20_000), { rev: city.sha, sourceFile: path })
-      .then(data => ({ text: data.text, partial: data.partial }), problem => {
-        inflight.current.delete(path);
-        return { error: problem instanceof Error ? problem.message : 'This file could not be read.' };
+    const pending = request<RepositoryReadme>(city.fullName, AbortSignal.timeout(20_000), { rev: city.sha, sourceFile: path })
+      .then(data => ({ text: data.text, partial: data.partial }) as SourceEntry, problem => {
+        promises.current.delete(path);
+        return { error: problem instanceof Error ? problem.message : 'This file could not be read.' } as SourceEntry;
       })
       .then(entry => {
-        if (current.current !== owner) return;
-        setState(previous => previous.revision === owner
-          ? { revision: owner, entries: { ...previous.entries, [path]: entry } } : previous);
+        if (current.current === owner) {
+          setState(previous => previous.revision === owner ? { revision: owner, entries: { ...previous.entries, [path]: entry } } : previous);
+        }
+        return entry;
       });
+    promises.current.set(path, pending);
+    return pending;
   }, [city.fullName, city.sha, city.files, revision, request]);
 
-  return { entries: state.revision === revision ? state.entries : {}, load, available: Boolean(city.sha) };
+  const load = useCallback((path: string) => { void read(path); }, [read]);
+
+  return { entries: state.revision === revision ? state.entries : {}, load, read, available: Boolean(city.sha) };
 }

@@ -6,6 +6,7 @@ import { entryPages, pageOutline, PreviewError, publicFileReader, readmePath, re
 import { publicArchive } from './publicArchive';
 import { localTree, type LocalPreview } from './localPreview';
 import { githubCredential } from './githubAuth';
+import { accessCheck } from './access';
 
 interface GithubRepo {
   name: string;
@@ -111,17 +112,13 @@ function repositorySnapshot(repo: GithubRepo, sha: string, rawFiles: Map<string,
   };
 }
 
-export function githubApi(configuredToken?: string, localApps: ReadonlyMap<string, LocalPreview> = new Map()) {
+export function githubApi(configuredToken?: string, localApps: ReadonlyMap<string, LocalPreview> = new Map(), publicHosts = '') {
+  const allowed = accessCheck(publicHosts);
   const getCredential = githubCredential(configuredToken);
   let activeToken: string | undefined;
   let handler = githubSession(undefined, localApps);
   return async (request: IncomingMessage, response: ServerResponse) => {
-    const host = request.headers.host?.toLowerCase() ?? '';
-    const origin = request.headers.origin;
-    const site = request.headers['sec-fetch-site'];
-    if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host) ||
-        (origin && origin !== 'http://' + host && origin !== 'https://' + host) ||
-        (site && site !== 'same-origin' && site !== 'none')) {
+    if (!allowed(request)) {
       response.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ error: 'Open Repo Preview through its local address.' }));
       return;

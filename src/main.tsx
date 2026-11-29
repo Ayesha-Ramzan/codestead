@@ -1,12 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity as ActivityIcon, AppWindow, Box, Camera, CircleHelp, Code2, ExternalLink, FileCode2, Folder, GitBranch, Languages,
+  Activity as ActivityIcon, AppWindow, Bot, Box, Camera, CircleHelp, Code2, MessageCircleQuestion, ExternalLink, FileCode2, Folder, GitBranch, Languages,
   GitCommitHorizontal, Github, GitFork, Layers3, Link2, LoaderCircle, LocateFixed, Map, Minus, Plus, RotateCcw, Search, Sparkles, X
 } from 'lucide-react';
 import type { BuildEvent, BuildNote, BuildPlan, CityControls, CityScheme } from './CityScene';
 import { baseLang, isLanguage, languages, useTranslator } from './i18n';
 import { useSources } from './useSources';
+import { aiLanguage, useAi } from './ai';
+import { AiSettingsDialog, AskPanel } from './AiUi';
 import { CodeView, InsidePanel } from './CodeViewer';
 import { brand, buildStages, describeFile, leadFile } from './analyze';
 import { BuildBar, PosterModal, schemes, type BuildState } from './BuildUi';
@@ -93,6 +95,13 @@ function App() {
   const [importResult, setImportResult] = useState<{ key: string; data: Dependencies | null; error: string } | null>(null);
   const request = useRef<AbortController | null>(null);
   const sources = useSources(city, requestRepo);
+  const ai = useAi();
+  const [aiOpen, setAiOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const [aiSummaryText, setAiSummaryText] = useState('');
+  const [aiNotes, setAiNotes] = useState<{ key: string; notes: Record<string, string> }>({ key: '', notes: {} });
+  const notesKey = city.fullName + '@' + city.sha + '@' + langCode + '@' + (ai.state.label ?? '') + (ai.state.model ?? '');
+  const notes = aiNotes.key === notesKey ? aiNotes.notes : null;
   const loadSource = sources.load;
   const controls = useRef<CityControls>(null);
   const focusKey = useRef(0);
@@ -121,10 +130,38 @@ function App() {
     const lead = leadFile(stage, city.files);
     return {
       path: lead, title: tr(stage.title[lang]), color: stage.color, body: tr(stage.blurb[lang]),
-      detail: tr(describeFile(lead, lang)), step: tr(lang === 'en' ? 'Step' : 'Marhala') + ' ' + (build.stage + 1) + '/' + stages.length
+      detail: notes?.[lead] ?? tr(describeFile(lead, lang)), step: tr(lang === 'en' ? 'Step' : 'Marhala') + ' ' + (build.stage + 1) + '/' + stages.length
     };
-  }, [plan, stages, build.stage, build.done, city.files, lang, tr]);
-  const describe = useCallback((path: string) => ({ title: path.split('/').at(-1) ?? path, body: tr(describeFile(path, lang)) }), [lang, tr]);
+  }, [plan, stages, build.stage, build.done, city.files, lang, tr, notes]);
+  const describe = useCallback((path: string) => ({ title: path.split('/').at(-1) ?? path, body: notes?.[path] ?? tr(describeFile(path, lang)) }), [lang, tr, notes]);
+
+  // AI sticky notes: one short line per important file, written in the chosen language.
+  useEffect(() => {
+    if (!ai.ready || !city.sha || view !== 'city' || aiNotes.key === notesKey) return;
+    let cancelled = false;
+    const owner = notesKey;
+    const important = [...city.files].filter(file => file.size > 0 && file.size < 200_000 && fileKind(file.path) !== 'other')
+      .sort((a, b) => b.size - a.size).slice(0, 80).map(file => file.path);
+    const leads = stages.map(stage => leadFile(stage, city.files));
+    const paths = [...new Set([...leads, ...important])].slice(0, 80);
+    setAiNotes({ key: owner, notes: {} });
+    void (async () => {
+      for (let start = 0; start < paths.length && !cancelled; start += 40) {
+        const batch = await Promise.all(paths.slice(start, start + 40).map(async path => ({ path, text: (await sources.read(path)).text ?? '' })));
+        try {
+          const { result } = await ai.run<{ notes?: Record<string, unknown> }>('notes', {
+            repo: city.fullName, language: aiLanguage(langCode), files: batch.filter(item => item.text)
+          });
+          const clean = Object.fromEntries(Object.entries(result.notes ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && paths.includes(entry[0])));
+          if (!cancelled) setAiNotes(previous => previous.key === owner ? { key: owner, notes: { ...previous.notes, ...clean } } : previous);
+        } catch {
+          break; // Built-in descriptions stay in place when the AI is unavailable.
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ai.ready, notesKey, view]);
   const onHover = useCallback((path: string | null) => {
     if (path) loadSource(path);
   }, [loadSource]);
@@ -392,6 +429,10 @@ function App() {
           <button type="button" className="button" aria-pressed={view === 'code'} onClick={() => openCode(selection)}><Code2 size={16} /> {tr('Code')}</button>
         </nav>
         <div className="mast-actions">
+          <button type="button" className={'button ai-button' + (ai.ready ? ' is-on' : '')} onClick={() => setAiOpen(true)}
+            aria-label={ai.ready ? 'AI settings (connected)' : 'AI settings'} title={ai.ready ? (ai.state.label ?? 'AI') + (ai.state.model ? ' · ' + ai.state.model : '') : 'Add an AI key'}>
+            <Bot size={17} /><span>AI</span><i aria-hidden="true" />
+          </button>
           <label className="lang-picker" title="Language">
             <Languages size={16} aria-hidden="true" />
             <select value={langCode} onChange={event => chooseLang(event.target.value)} aria-label="Language">
@@ -438,7 +479,8 @@ function App() {
         <button type="button" className="icon-button" aria-label="Dismiss link" onClick={() => setManualLink('')}><X size={16} /></button>
       </div>}
 
-      {view === 'summary' ? <SummaryView key={city === demo ? 'demo' : loadGeneration} city={city} lang={lang} code={langCode} tr={tr} request={requestRepo} />
+      {view === 'summary' ? <SummaryView key={city === demo ? 'demo' : loadGeneration} city={city} lang={lang} code={langCode} tr={tr} request={requestRepo}
+          ai={ai} onAiSettings={() => setAiOpen(true)} onAiText={setAiSummaryText} />
         : view === 'code' ? <CodeView key={city === demo ? 'demo' : loadGeneration} city={city} entries={sources.entries} load={loadSource}
           demo={!sources.available} lang={lang} tr={tr} initial={codePath} onShowInCity={path => { setView('city'); jump(path); }} />
         : view === 'preview' ? <RepositoryPreview key={city === demo ? 'demo' : loadGeneration} city={city} busy={busy} request={requestRepo}
@@ -526,7 +568,7 @@ function App() {
           {isDependencySource(current.path) && <button type="button" className="button dependency-toggle" aria-expanded={importsEnabled}
             onClick={() => setImportsEnabled(!importsEnabled)}><GitFork size={16} /> Dependency view</button>}
           {importPath && <ImportsPanel data={activeImports?.data ?? null} error={activeImports?.error ?? ''} onFocus={jump} />}
-          <InsidePanel city={city} path={current.path} entry={sources.entries[current.path]} demo={!sources.available}
+          <InsidePanel city={city} path={current.path} entry={sources.entries[current.path]} demo={!sources.available} note={notes?.[current.path]}
             lang={lang} tr={tr} onOpenCode={() => openCode(current.path)} />
         </section>}
 
@@ -554,6 +596,13 @@ function App() {
             </> : <span>Up to {COMMIT_WINDOW} recent commits</span>}
         </div>
       </main>}
+      {(view === 'city' || view === 'code') && !askOpen && <button type="button" className="ask-fab" onClick={() => setAskOpen(true)}>
+        <MessageCircleQuestion size={18} /> {tr('Ask the city')}
+      </button>}
+      {askOpen && (view === 'city' || view === 'code') && <AskPanel city={city} ai={ai} code={langCode} tr={tr} summary={aiSummaryText || (city.preview?.description ?? '')}
+        focus={view === 'code' ? codePath : selection} read={sources.read} onClose={() => setAskOpen(false)} onSettings={() => setAiOpen(true)}
+        onOpenFile={path => { if (view === 'code') setCodePath(path); else jump(path); }} />}
+      {aiOpen && <AiSettingsDialog ai={ai} tr={tr} onClose={() => setAiOpen(false)} />}
     </div>
   );
 }

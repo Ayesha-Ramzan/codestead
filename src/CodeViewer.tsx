@@ -34,12 +34,12 @@ export function CodeBlock({ entry, demo, lang, tr, maxHeight }: {
   </>;
 }
 
-export function InsidePanel({ city, path, entry, demo, lang, tr, onOpenCode }: {
-  city: CityData; path: string; entry: SourceEntry | undefined; demo: boolean; lang: Lang; tr: Translate; onOpenCode(): void;
+export function InsidePanel({ city, path, entry, demo, lang, tr, note, onOpenCode }: {
+  city: CityData; path: string; entry: SourceEntry | undefined; demo: boolean; lang: Lang; tr: Translate; note?: string; onOpenCode(): void;
 }) {
   return <div className="inside-panel">
     <h3><Code2 size={16} />{tr(words.inside[lang])}</h3>
-    <p className="inside-what">{tr(describeFile(path, lang))}</p>
+    <p className="inside-what">{note ?? tr(describeFile(path, lang))}</p>
     <CodeBlock entry={entry} demo={demo} lang={lang} tr={tr} maxHeight={300} />
     {!demo && <div className="inside-actions">
       <button type="button" className="button" onClick={onOpenCode}><Maximize2 size={15} /> {tr(words.allCode[lang])}</button>
