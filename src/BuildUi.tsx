@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, FastForward, Image as ImageIcon, Palette, Pause, Play, RotateCcw, SkipBack, SkipForward, X } from 'lucide-react';
+import { Download, FastForward, Video, Square, Image as ImageIcon, Palette, Pause, Play, RotateCcw, SkipBack, SkipForward, X } from 'lucide-react';
 import { brand, languageShare, type Lang, type Stage } from './analyze';
 import type { CityScheme } from './CityScene';
 import type { Translate } from './i18n';
@@ -21,6 +21,10 @@ const text = {
   poster: { en: 'Create poster', ur: 'Poster banayein' },
   done: { en: 'Your city is built', ur: 'Aap ka shehar tayyar hai' },
   building: { en: 'Building the city', ur: 'Shehar ban raha hai' },
+  layers: { en: 'By layers', ur: 'Layers ke mutabiq' },
+  history: { en: 'Real history', ur: 'Asli history' },
+  video: { en: 'Save video', ur: 'Video banayein' },
+  stop: { en: 'Stop recording', ur: 'Recording rokein' },
   colours: { en: 'Building colours', ur: 'Building ke rang' },
   custom: { en: 'Custom', ur: 'Apni marzi' },
   body: { en: 'Buildings', ur: 'Buildings' },
@@ -63,7 +67,9 @@ function ColourMenu({ scheme, lang, tr, onScheme }: { scheme: CityScheme; lang: 
   </div>;
 }
 
-export function BuildBar({ stages, state, lang, tr, scheme, onScheme, onToggle, onSeek, onSkip, onReplay, onSpeed, onPoster }: {
+export function BuildBar({ stages, state, lang, tr, scheme, recording, onVideo, mode, modeStatus, onMode, onScheme, onToggle, onSeek, onSkip, onReplay, onSpeed, onPoster }: {
+  recording: boolean; onVideo?(): void;
+  mode: 'layers' | 'history'; modeStatus: string; onMode?(next: 'layers' | 'history'): void;
   stages: Stage[]; state: BuildState; lang: Lang; tr: Translate; scheme: CityScheme; onScheme(next: CityScheme): void;
   onToggle(): void; onSeek(index: number): void; onSkip(): void; onReplay(): void; onSpeed(): void; onPoster(): void;
 }) {
@@ -74,6 +80,10 @@ export function BuildBar({ stages, state, lang, tr, scheme, onScheme, onToggle, 
       <strong>{state.done ? say(text.done) : say(text.building)}</strong>
       {!state.done && current && <span>{say(text.step)} {state.stage + 1} {say(text.of)} {stages.length} · {say(current.title)}</span>}
     </div>
+    {onMode && <div className="build-mode" role="group" aria-label={say(text.history)}>
+      {(['layers', 'history'] as const).map(item => <button type="button" key={item} aria-pressed={mode === item} onClick={() => onMode(item)}>{say(text[item])}</button>)}
+      {modeStatus && <span role="status">{tr(modeStatus)}</span>}
+    </div>}
     <ol className="build-steps">
       {stages.map((stage, index) => <li key={stage.id}>
         <button type="button" onClick={() => onSeek(index)} title={say(stage.title)} aria-label={say(stage.title)}
@@ -92,6 +102,8 @@ export function BuildBar({ stages, state, lang, tr, scheme, onScheme, onToggle, 
       </>}
       <button type="button" className="icon-button" onClick={onReplay} aria-label={say(text.replay)} title={say(text.replay)}><RotateCcw size={17} /></button>
       <ColourMenu scheme={scheme} lang={lang} tr={tr} onScheme={onScheme} />
+      {onVideo && <button type="button" className={'button video-button' + (recording ? ' is-recording' : '')} onClick={onVideo} data-action="video">
+        {recording ? <Square size={14} /> : <Video size={16} />} {say(recording ? text.stop : text.video)}</button>}
       {state.done && <button type="button" className="button load-button poster-button" onClick={onPoster} data-action="poster"><ImageIcon size={17} /> {say(text.poster)}</button>}
     </div>
   </section>;

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeLayout, type Building } from './layout';
 import { makeStreets } from './streets';
+import { drawFrame, videoType, type VideoLabels } from './recorder';
 import { districtOf, fileSize, type Activity, type CameraView, type CityFile } from './model';
 
 export interface CityControls {
@@ -17,6 +18,8 @@ export interface CityControls {
   buildSeek(stage: number): void;
   buildSpeed(speed: number): void;
   buildFinish(): void;
+  /** Starts recording the canvas with overlays. Returns a function that stops and returns the video. */
+  record(labels: VideoLabels): (() => Promise<Blob>) | null;
 }
 
 export interface CityScheme { districts: string[] | null; rising: string }
@@ -167,6 +170,8 @@ export const CityScene = forwardRef<CityControls, Props>(function CityScene(
   const select = useRef(onSelect);
   const notify = useRef(onBuild);
   notify.current = onBuild;
+  const noteData = useRef(note);
+  noteData.current = note;
   const describer = useRef(describe);
   describer.current = describe;
   const zoomed = useRef(onZoom);
@@ -188,7 +193,8 @@ export const CityScene = forwardRef<CityControls, Props>(function CityScene(
     buildPause: paused => runtime.current?.controls.buildPause(paused),
     buildSeek: stage => runtime.current?.controls.buildSeek(stage),
     buildSpeed: speed => runtime.current?.controls.buildSpeed(speed),
-    buildFinish: () => runtime.current?.controls.buildFinish()
+    buildFinish: () => runtime.current?.controls.buildFinish(),
+    record: labels => runtime.current?.controls.record(labels) ?? null
   }), []);
 
   useEffect(() => {
@@ -725,6 +731,7 @@ export const CityScene = forwardRef<CityControls, Props>(function CityScene(
       }
     }
 
+    let recording: (() => void) | null = null;
     let animation = 0;
     let lastFrame = 0;
     let initialized = false;
@@ -765,6 +772,7 @@ export const CityScene = forwardRef<CityControls, Props>(function CityScene(
       if (!reduceMotion.matches) streets.traffic(now / 1000);
       orbit.update();
       renderer.render(scene, camera);
+      recording?.();
       animation = requestAnimationFrame(render);
     }
     animation = requestAnimationFrame(render);
@@ -803,6 +811,31 @@ export const CityScene = forwardRef<CityControls, Props>(function CityScene(
         move = { target, camera: target.clone().addScaledVector(direction, Math.max(23, item.h * 2.1)) };
       },
       controls: {
+        record(labels) {
+          const type = videoType();
+          if (!type || recording) return null;
+          const ratio = Math.min(1, 1280 / canvas.width);
+          const output = document.createElement('canvas');
+          output.width = Math.round(canvas.width * ratio / 2) * 2;
+          output.height = Math.round(canvas.height * ratio / 2) * 2;
+          const context = output.getContext('2d');
+          if (!context || typeof output.captureStream !== 'function') return null;
+          const recorder = new MediaRecorder(output.captureStream(30), { mimeType: type, videoBitsPerSecond: 6_000_000 });
+          const chunks: Blob[] = [];
+          recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+          recording = () => {
+            const note = noteData.current ?? null;
+            const anchor = note && noteIndex >= 0 && noteSpot.z < 1 ? { x: noteSpot.x * .5 + .5, y: -noteSpot.y * .5 + .5 } : null;
+            drawFrame(context, canvas, note, anchor, labels);
+          };
+          recorder.start(500);
+          return () => new Promise<Blob>(resolve => {
+            recording = null;
+            if (recorder.state === 'inactive') { resolve(new Blob(chunks, { type })); return; }
+            recorder.onstop = () => resolve(new Blob(chunks, { type }));
+            recorder.stop();
+          });
+        },
         buildStart: startBuild,
         buildPause(paused) { if (active) active.paused = paused; },
         buildSeek(stage) {

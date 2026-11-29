@@ -58,6 +58,22 @@ export interface CityCommit {
   partial: boolean;
 }
 
+export interface HistorySnapshot {
+  sha: string;
+  date: string;
+  message: string;
+  author: string;
+  /** Position in the full history, 1 = first commit. */
+  index: number;
+  /** Current files that first appear in this snapshot. */
+  added: string[];
+}
+
+export interface History {
+  total: number;
+  snapshots: HistorySnapshot[];
+}
+
 export interface Dependencies {
   paths: string[];
   unresolved: number;

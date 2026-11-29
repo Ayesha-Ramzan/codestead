@@ -7,6 +7,8 @@ import {
 import type { BuildEvent, BuildNote, BuildPlan, CityControls, CityScheme } from './CityScene';
 import { baseLang, isLanguage, languages, useTranslator } from './i18n';
 import { useSources } from './useSources';
+import { historyStages } from './history';
+import { videoType } from './recorder';
 import { aiLanguage, useAi } from './ai';
 import { AiSettingsDialog, AskPanel } from './AiUi';
 import { CodeView, InsidePanel } from './CodeViewer';
@@ -17,7 +19,7 @@ import { CommitTimeline, FileFilters, ImportsPanel, RepoTour } from './ExplorerP
 import { previewExample, RepositoryPreview } from './RepositoryPreview';
 import { fileKind, isDependencySource, makeTour, readSharedView, shareUrl, type FileFilter } from './explorer';
 import { demo, demoActivity, demoImports, palette } from './layout';
-import { COMMIT_WINDOW, districtOf, fileSize, githubFileUrl, repoFromInput, type Activity, type CameraView, type CityData, type Dependencies } from './model';
+import { COMMIT_WINDOW, districtOf, fileSize, githubFileUrl, repoFromInput, type Activity, type CameraView, type CityData, type Dependencies, type History } from './model';
 import './style.css';
 import './theme.css';
 
@@ -120,7 +122,28 @@ function App() {
     new Set(city.files.filter(file => fileKind(file.path) === filter).map(file => file.path)), [city.files, filter]);
   const tour = useMemo(() => makeTour(city.files), [city.files]);
   const reduceMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
-  const stages = useMemo(() => buildStages(city.files), [city.files]);
+  const layerStages = useMemo(() => buildStages(city.files), [city.files]);
+  const [buildMode, setBuildMode] = useState<'layers' | 'history'>('layers');
+  const [history, setHistory] = useState<{ key: string; data?: History; error?: string } | null>(null);
+  const historyKey = city.fullName + '@' + city.sha;
+  const currentHistory = history?.key === historyKey ? history : null;
+  const timeStages = useMemo(() => currentHistory?.data ? historyStages(currentHistory.data, city.files) : [], [currentHistory?.data, city.files]);
+  const usingHistory = buildMode === 'history' && timeStages.length > 0;
+  const stages = usingHistory ? timeStages : layerStages;
+
+  // The history is read only when asked for: it costs a few GitHub requests per sample.
+  useEffect(() => {
+    if (buildMode !== 'history' || !city.sha || currentHistory?.data) return;
+    const controller = new AbortController();
+    setHistory({ key: historyKey });
+    void requestRepo<History>(city.fullName, controller.signal, { rev: city.sha, history: '1' })
+      .then(data => { if (!controller.signal.aborted) setHistory({ key: historyKey, data }); })
+      .catch(problem => {
+        if (!controller.signal.aborted) setHistory({ key: historyKey, error: problem instanceof Error ? problem.message : 'History unavailable.' });
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buildMode, historyKey]);
   const plan = useMemo<BuildPlan | null>(() => reduceMotion || !stages.length ? null : {
     stages: stages.map(stage => ({ paths: stage.paths, lead: leadFile(stage, city.files) }))
   }, [stages, city.files, reduceMotion, replay]);
@@ -196,6 +219,51 @@ function App() {
     setView('code');
   }
   useEffect(() => { if (selection) loadSource(selection); }, [selection, loadSource]);
+  // Video export: record the whole build from the first step, then download the file.
+  const [recording, setRecording] = useState(false);
+  const stopRecording = useRef<(() => Promise<Blob>) | null>(null);
+  const videoName = useRef('city');
+
+  async function finishVideo() {
+    const stop = stopRecording.current;
+    if (!stop) return;
+    stopRecording.current = null;
+    setRecording(false);
+    const blob = await stop();
+    if (!blob.size) { setNotice('The browser returned an empty video.'); return; }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = videoName.current + '-build.' + (blob.type.includes('mp4') ? 'mp4' : 'webm');
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setNotice('Video saved.');
+  }
+  function toggleVideo() {
+    if (stopRecording.current) { void finishVideo(); return; }
+    const stop = controls.current?.record({ title: city.fullName, brand: brand.name + ' · ' + brand.tagline.en });
+    if (!stop) { setNotice('This browser cannot record video.'); return; }
+    stopRecording.current = stop;
+    videoName.current = city.name;
+    setRecording(true);
+    setReplay(value => value + 1);
+  }
+  // Keep a short tail on the finished city, then save.
+  useEffect(() => {
+    if (!recording || !build.done) return;
+    const timer = window.setTimeout(() => void finishVideo(), 3000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording, build.done]);
+  // Leaving the city or loading another repository cancels the recording.
+  useEffect(() => () => {
+    void stopRecording.current?.();
+    stopRecording.current = null;
+    setRecording(false);
+  }, [view, city]);
+
   function toggleBuild() {
     controls.current?.buildPause(build.playing);
     setBuild({ ...build, playing: !build.playing });
@@ -585,6 +653,9 @@ function App() {
 
         <div className="map-guide"><span className="guide-marker" /> Hover for file details · Click to pin</div>
         <BuildBar stages={stages} state={build} lang={lang} tr={tr} scheme={scheme} onScheme={chooseScheme} onToggle={toggleBuild} onSeek={seekBuild}
+          mode={buildMode} onMode={city.sha ? setBuildMode : undefined}
+          recording={recording} onVideo={plan && videoType() ? toggleVideo : undefined}
+          modeStatus={buildMode !== 'history' ? '' : currentHistory?.error ?? (usingHistory ? '' : 'Reading the commit history…')}
           onSkip={() => controls.current?.buildFinish()} onReplay={() => setReplay(value => value + 1)} onSpeed={cycleSpeed}
           onPoster={() => setPosterOpen(true)} />
         {posterOpen && <PosterModal city={city} stages={stages} lang={lang} translate={translateNow} capture={capture} onClose={() => setPosterOpen(false)} />}

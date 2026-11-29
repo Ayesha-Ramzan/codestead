@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { COMMIT_WINDOW, MAX_FILES, repoFromInput, type Activity, type CityCommit, type CityData, type CityFile, type Dependencies, type PageOutline, type RenderedPreview, type RepositoryReadme } from '../src/model';
+import { COMMIT_WINDOW, MAX_FILES, repoFromInput, type Activity, type History, type HistorySnapshot, type CityCommit, type CityData, type CityFile, type Dependencies, type PageOutline, type RenderedPreview, type RepositoryReadme } from '../src/model';
 import { isDependencySource } from '../src/explorer';
 import { resolveDependencies } from './imports';
 import { entryPages, pageOutline, PreviewError, publicFileReader, readmePath, renderRepositoryPage, repositoryReadme, repositoryStack, type RepoFileReader } from './preview';
@@ -43,13 +43,14 @@ class ApiError extends Error {
 const CACHE_TIME = 5 * 60_000;
 const MAX_SOURCE_BYTES = 256 * 1024;
 const REST_REQUEST_RESERVE = 6;
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 interface RepositorySnapshot {
   city: CityData;
   rawFiles: Map<string, number>;
   blobIds?: Map<string, string>;
 }
 
-type ApiResult = RepositorySnapshot | Activity | Dependencies | RepositoryReadme | RenderedPreview | PageOutline;
+type ApiResult = RepositorySnapshot | Activity | History | Dependencies | RepositoryReadme | RenderedPreview | PageOutline;
 const ignoredDirs = new Set(['node_modules', 'vendor', 'dist', 'build', 'coverage', '.next']);
 const modelFile = /\.(?:glb|gltf|obj|fbx|stl|ply|dae)$/i;
 const imageFile = /\.(?:png|jpe?g|gif|webp|bmp|tga|svg|avif)$/i;
@@ -241,6 +242,55 @@ function githubSession(token: string | undefined, localApps: ReadonlyMap<string,
     };
   }
 
+  /*
+   * Samples the history at evenly spaced commits (first commit, ..., current revision)
+   * and records the first snapshot in which each current file exists. Two requests per
+   * sample: the commit at a position, then its file tree.
+   */
+  async function loadHistory(base: string, city: CityData): Promise<History> {
+    const first = await githubResponse(base + '/commits?sha=' + city.sha + '&per_page=1');
+    const lastPage = /[?&]page=(\d+)>;\s*rel="last"/.exec(first.headers.get('link') ?? '')?.[1];
+    const total = lastPage ? Number(lastPage) : (await first.json() as unknown[]).length;
+    const samples = Math.max(1, Math.min(total, token ? 16 : 8));
+    // Pages count from the newest commit, so page `total` is the first commit.
+    const pages = [...new Set(Array.from({ length: samples }, (_, step) =>
+      Math.round(total - (total - 1) * step / Math.max(1, samples - 1))))].sort((a, b) => b - a);
+    const current = new Set(city.files.map(file => file.path));
+    async function sample(page: number) {
+      const isHead = page === 1;
+      const [commit] = isHead ? [{ sha: city.sha }] as GitHubCommit[] : await get<GitHubCommit[]>(base + '/commits?sha=' + city.sha + '&per_page=1&page=' + page);
+      if (!commit) return null;
+      const detail = await get<GitHubCommit & { commit: { tree: { sha: string }; author?: { name?: string; date: string } } }>(base + '/commits/' + commit.sha + '?per_page=1');
+      // GitHub answers 404 for git's empty tree, which an empty first commit points at.
+      const tree = isHead ? null : detail.commit.tree.sha === EMPTY_TREE ? { sha: EMPTY_TREE, truncated: false, tree: [] }
+        : await get<TreeResponse>(base + '/git/trees/' + detail.commit.tree.sha + '?recursive=1');
+      const present = tree ? new Set(tree.tree.filter(item => item.type === 'blob').map(item => item.path)) : current;
+      return {
+        present,
+        info: {
+          sha: commit.sha, index: total - page + 1,
+          date: detail.commit.author?.date ?? detail.commit.committer?.date ?? '',
+          message: detail.commit.message.split(/\r?\n/, 1)[0].slice(0, 200),
+          author: detail.commit.author?.name ?? ''
+        }
+      };
+    }
+    const results: Awaited<ReturnType<typeof sample>>[] = [];
+    for (let start = 0; start < pages.length; start += 4) {
+      results.push(...await Promise.all(pages.slice(start, start + 4).map(sample)));
+    }
+    // Samples run oldest first, so a file belongs to the first one that contains it.
+    const born = new Set<string>();
+    const snapshots: HistorySnapshot[] = [];
+    for (const result of results) {
+      if (!result) continue;
+      const added = [...current].filter(path => !born.has(path) && result.present.has(path)).sort();
+      for (const path of added) born.add(path);
+      snapshots.push({ ...result.info, added });
+    }
+    return { total, snapshots };
+  }
+
   async function loadActivity(base: string, city: CityData): Promise<Activity> {
     const response = await githubResponse(
       base + '/commits?sha=' + city.sha + '&per_page=' + COMMIT_WINDOW
@@ -409,6 +459,13 @@ function githubSession(token: string | undefined, localApps: ReadonlyMap<string,
       if (sourceFile !== null) {
         if (!city.files.some(file => file.path === sourceFile)) throw new ApiError(404, 'Choose a file from this repository.');
         const data = await cached(key + '/source/' + city.sha + '/' + sourceFile, () => repositoryReadme(city.fullName, city.sha, sourceFile, readFile));
+        response.end(JSON.stringify(data));
+        return;
+      }
+      if (url.searchParams.has('history')) {
+        if (!revision) throw new ApiError(400, 'History needs a pinned revision.');
+        if (city.preview?.localApp) throw new ApiError(404, 'History is unavailable for local checkouts.');
+        const data = await cached(key + '/history/' + city.sha, () => loadHistory(base, city));
         response.end(JSON.stringify(data));
         return;
       }

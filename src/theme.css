@@ -402,3 +402,14 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline-color: var(
 .ask-form .icon-button { background: #18181b; color: #fff; width: 40px; border-radius: 12px; }
 .ask-form .icon-button:disabled { background: #a1a1aa; }
 .ask-meta { padding: 0 14px 10px; font: .7rem var(--mono); color: #a1a1aa; }
+
+.build-mode { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.build-mode button { border: 1px solid #e4e4e7; background: #fff; border-radius: 99px; padding: 4px 12px; font-size: .76rem; font-weight: 650; color: #52525b; }
+.build-mode button[aria-pressed="true"] { background: #18181b; border-color: #18181b; color: #fff; }
+.build-mode span { font-size: .74rem; color: #71717a; margin-left: 6px; }
+
+.video-button { min-height: 34px; font-size: .78rem; margin-left: 4px; }
+.video-button.is-recording { background: #f43f5e; border-color: #f43f5e; color: #fff; }
+.video-button.is-recording svg { color: #fff; }
+.workspace:not(.is-building) .build-bar { width: min(600px, calc(100% - 32px)); }
+@media (max-width: 760px) { .video-button { font-size: 0; gap: 0; width: 38px; padding: 0; } }
